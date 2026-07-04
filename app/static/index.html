@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AlphaLaw · Workspace Orchestrator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { theme: { extend: {
+      fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'] },
+      colors: { brand: { 50:'#ecfdf5',100:'#d1fae5',200:'#a7f3d0',300:'#6ee7b7',400:'#34d399',500:'#10b981',600:'#059669',700:'#047857',800:'#065f46' } },
+    }}};
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background:
+        radial-gradient(1100px 520px at 8% -12%, rgba(16,185,129,0.16), transparent 60%),
+        radial-gradient(1000px 520px at 92% -18%, rgba(13,148,136,0.14), transparent 60%),
+        #f5f8f7;
+      background-attachment: fixed;
+    }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    .prose-chat p { margin:.3rem 0; } .prose-chat ul { margin:.3rem 0; padding-left:1.1rem; list-style:disc; }
+    .prose-chat ol { margin:.3rem 0; padding-left:1.2rem; list-style:decimal; } .prose-chat strong { color:#0f172a; font-weight:600; }
+    .prose-chat a { color:#059669; text-decoration:underline; }
+    .prose-chat code { background:#ecfdf5; color:#047857; padding:1px 5px; border-radius:5px; font-size:.85em; }
+    @keyframes pulse2 { 0%,100%{opacity:1} 50%{opacity:.35} } .running { animation: pulse2 1s ease-in-out infinite; }
+    .glass { background: rgba(255,255,255,0.72); backdrop-filter: blur(10px); }
+    .brand-grad { background-image: linear-gradient(90deg,#059669,#0d9488); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  </style>
+</head>
+<body class="text-slate-700">
+  <div id="root"></div>
+  <script type="module">
+    import React from 'https://esm.sh/react@18';
+    import { createRoot } from 'https://esm.sh/react-dom@18/client';
+    import htm from 'https://esm.sh/htm';
+    import { marked } from 'https://esm.sh/marked';
+    const html = htm.bind(React.createElement);
+    const { useState, useEffect, useRef, useCallback } = React;
+
+    const STATUS_COLOR = {
+      pending: 'bg-slate-300', running: 'bg-amber-400 running',
+      ok: 'bg-emerald-500', failed: 'bg-rose-500', skipped: 'bg-slate-300',
+    };
+    const AGENT_ICON = { gmail: '✉️', gcal: '📅', gdrive: '📁' };
+
+    function Md({ text }) {
+      return html`<div class="prose-chat text-[15px] leading-relaxed text-slate-700"
+        dangerouslySetInnerHTML=${{ __html: marked.parse(text || '') }} />`;
+    }
+    function Chip({ children, color = 'bg-slate-100 text-slate-600' }) {
+      return html`<span class="inline-block ${color} text-xs font-medium px-2 py-0.5 rounded-full mr-1 mb-1">${children}</span>`;
+    }
+
+    // ---- Observability panel -------------------------------------------------
+    function TracePanel({ trace }) {
+      const { intent, thinkingIntent, plan, nodes, synthReasoning, phase, cacheIntent, cacheEmb } = trace;
+      const nodeList = (plan?.nodes) || [];
+      const card = 'bg-white border border-slate-200 rounded-xl p-3 shadow-sm';
+      return html`
+      <div class="h-full overflow-y-auto p-4 space-y-3 text-sm">
+        <div class="flex items-center gap-2 text-xs uppercase tracking-wider text-slate-400 font-semibold">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Orchestration trace
+        </div>
+
+        ${thinkingIntent && html`
+          <details open class=${card}>
+            <summary class="cursor-pointer text-emerald-700 font-medium">🧠 Thinking · intent</summary>
+            <pre class="whitespace-pre-wrap text-xs text-slate-500 mt-2 font-mono leading-relaxed">${thinkingIntent}</pre>
+          </details>`}
+
+        ${intent && html`
+          <div class=${card}>
+            <div class="text-slate-400 mb-1.5 font-semibold text-xs uppercase tracking-wide">Intent</div>
+            <div class="mb-1">${(intent.services||[]).map(s => html`<${Chip} color="bg-emerald-50 text-emerald-700">${AGENT_ICON[s]||''} ${s}<//>`)}</div>
+            <div class="text-slate-700"><span class="text-slate-400">intent:</span> <span class="font-medium">${intent.intent}</span>
+              ${intent.ambiguous && html`<${Chip} color="bg-rose-50 text-rose-600">ambiguous<//>`}</div>
+            ${Object.keys(intent.entities||{}).length>0 && html`
+              <div class="text-xs text-slate-500 mt-1 font-mono">${JSON.stringify(intent.entities)}</div>`}
+            ${intent.date_range && (intent.date_range.start||intent.date_range.end) && html`
+              <div class="text-xs text-slate-500 mt-1">🗓 ${intent.date_range.start?.slice(0,10)} → ${intent.date_range.end?.slice(0,10)}</div>`}
+          </div>`}
+
+        ${(cacheIntent || cacheEmb) && html`
+          <div class=${card}>
+            <div class="text-slate-400 mb-1.5 font-semibold text-xs uppercase tracking-wide">⚡ Redis cache · this query</div>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              ${cacheIntent && html`<div><span class="text-slate-500">intent</span>
+                ${cacheIntent==='hit'
+                  ? html`<${Chip} color="bg-emerald-100 text-emerald-700">HIT · skipped LLM<//>`
+                  : html`<${Chip} color="bg-slate-100 text-slate-500">MISS · classified<//>`}</div>`}
+              ${cacheEmb && html`<div><span class="text-slate-500">embeddings</span>
+                ${cacheEmb.hits>0 && html`<${Chip} color="bg-emerald-100 text-emerald-700">${cacheEmb.hits} hit<//>`}
+                ${cacheEmb.misses>0 && html`<${Chip} color="bg-slate-100 text-slate-500">${cacheEmb.misses} miss<//>`}
+                ${cacheEmb.hits===0 && cacheEmb.misses===0 && html`<span class="text-slate-400">—</span>`}</div>`}
+            </div>
+          </div>`}
+
+        ${nodeList.length>0 && html`
+          <div class=${card}>
+            <div class="text-slate-400 mb-2 font-semibold text-xs uppercase tracking-wide">Execution DAG · ${nodeList.length} node(s)</div>
+            <div class="space-y-2.5">
+              ${nodeList.map(n => {
+                const st = nodes[n.id] || { status: 'pending' };
+                return html`
+                <div class="flex items-start gap-2.5">
+                  <span class="mt-1 w-2.5 h-2.5 rounded-full flex-none ${STATUS_COLOR[st.status]||'bg-slate-300'}"></span>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex justify-between gap-2">
+                      <span class="font-mono text-xs text-slate-700 truncate">${AGENT_ICON[n.agent]||''} ${n.id} <span class="text-slate-400">·${n.op}</span></span>
+                      <span class="text-xs text-slate-400 flex-none">${st.ms!=null ? st.ms+'ms' : ''}</span>
+                    </div>
+                    ${n.depends_on?.length>0 && html`<div class="text-[10px] text-slate-400">depends on: ${n.depends_on.join(', ')}</div>`}
+                    ${st.summary && html`<div class="text-xs text-emerald-600 font-medium">${st.summary}</div>`}
+                    ${st.error && html`<div class="text-xs text-rose-500">${st.error}</div>`}
+                  </div>
+                </div>`;
+              })}
+            </div>
+          </div>`}
+
+        ${synthReasoning && html`
+          <details class=${card}>
+            <summary class="cursor-pointer text-emerald-700 font-medium">🧠 Thinking · synthesis</summary>
+            <pre class="whitespace-pre-wrap text-xs text-slate-500 mt-2 font-mono leading-relaxed">${synthReasoning}</pre>
+          </details>`}
+
+        ${phase && html`<div class="text-xs text-slate-500 italic flex items-center gap-1.5">
+          ${!phase.startsWith('✓') && html`<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 running"></span>`}${phase}</div>`}
+        ${!intent && !phase && html`<div class="text-slate-400 text-sm ${card}">Run a query to watch the intent, plan, and live agent execution appear here.</div>`}
+      </div>`;
+    }
+
+    const emptyTrace = () => ({ intent:null, thinkingIntent:'', plan:null, nodes:{}, synthReasoning:'', phase:'', cacheIntent:null, cacheEmb:null });
+
+    // ---- Live infrastructure panel (Redis + Celery), polled ------------------
+    function InfraPanel() {
+      const [obs, setObs] = useState(null);
+      const [syncMsg, setSyncMsg] = useState('');
+      useEffect(() => {
+        let alive = true;
+        const poll = async () => { try { const r = await fetch('/api/v1/observability'); const j = await r.json(); if (alive) setObs(j); } catch(e){} };
+        poll(); const id = setInterval(poll, 2000); return () => { alive=false; clearInterval(id); };
+      }, []);
+      const triggerSync = async () => {
+        setSyncMsg('enqueuing…');
+        try { const r = await fetch('/sync/trigger', {method:'POST'}); const j = await r.json();
+          setSyncMsg(j.via==='celery' ? `queued · task ${(j.task_id||'').slice(0,8)}` : `in-process (${j.via})`); }
+        catch(e){ setSyncMsg('failed'); }
+        setTimeout(() => setSyncMsg(''), 4000);
+      };
+      const redis = obs?.redis, cel = obs?.celery;
+      const s = redis?.stats || {};
+      const hits = (s.emb_hit||0) + (s.intent_hit||0), misses = (s.emb_miss||0) + (s.intent_miss||0);
+      const rate = hits+misses > 0 ? Math.round(hits/(hits+misses)*100) : null;
+      const Dot = ({ ok }) => html`<span class="w-2 h-2 rounded-full ${ok?'bg-emerald-500':'bg-slate-300'}"></span>`;
+      const card = 'bg-white border border-slate-200 rounded-xl p-3 shadow-sm';
+      return html`
+      <div class="p-4 space-y-3 text-sm border-t border-slate-200 bg-white/40">
+        <div class="flex items-center gap-2 text-xs uppercase tracking-wider text-slate-400 font-semibold">
+          <span class="w-1.5 h-1.5 rounded-full bg-teal-500"></span> Infrastructure · live
+        </div>
+
+        <!-- Redis -->
+        <div class=${card}>
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-1.5 font-semibold text-slate-700"><${Dot} ok=${redis?.available} /> ⚡ Redis cache</div>
+            ${rate!=null && html`<span class="text-xs text-slate-500">${rate}% hit rate</span>`}
+          </div>
+          ${!redis?.available && html`<div class="text-xs text-slate-400">offline — running uncached (safe fallback)</div>`}
+          ${redis?.available && html`
+            <div class="grid grid-cols-2 gap-2 text-xs mb-2">
+              <div class="bg-slate-50 rounded-lg p-2"><div class="text-slate-400">embeddings</div>
+                <div class="font-mono text-slate-700">${redis.counts.embedding} keys · ${(s.emb_hit||0)}/${(s.emb_hit||0)+(s.emb_miss||0)} hit</div></div>
+              <div class="bg-slate-50 rounded-lg p-2"><div class="text-slate-400">intents</div>
+                <div class="font-mono text-slate-700">${redis.counts.intent} keys · ${(s.intent_hit||0)}/${(s.intent_hit||0)+(s.intent_miss||0)} hit</div></div>
+            </div>
+            <div class="text-[10px] uppercase tracking-wide text-slate-400 mb-1">stored keys (TTL)</div>
+            <div class="space-y-1 max-h-40 overflow-y-auto">
+              ${(redis.keys||[]).length===0 && html`<div class="text-xs text-slate-400">empty — run a query to populate</div>`}
+              ${(redis.keys||[]).map(k => html`
+                <div class="flex items-center gap-2 text-[11px]">
+                  <${Chip} color=${k.type==='embedding'?'bg-sky-50 text-sky-600':'bg-violet-50 text-violet-600'}>${k.type==='embedding'?'emb':'intent'}<//>
+                  <span class="font-mono text-slate-600 truncate flex-1" title=${k.preview||''}>${k.preview || k.key}</span>
+                  <span class="text-slate-400 flex-none">${k.ttl>0?k.ttl+'s':''}</span>
+                </div>`)}
+            </div>`}
+        </div>
+
+        <!-- Celery -->
+        <div class=${card}>
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-1.5 font-semibold text-slate-700"><${Dot} ok=${cel?.available} /> 🌱 Celery queue</div>
+            <button onClick=${triggerSync} class="text-[11px] px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium transition">Sync now</button>
+          </div>
+          <div class="grid grid-cols-3 gap-2 text-center text-xs mb-1">
+            <div class="bg-slate-50 rounded-lg p-2"><div class="font-mono text-lg text-slate-700">${cel?.workers ?? 0}</div><div class="text-slate-400">workers</div></div>
+            <div class="bg-slate-50 rounded-lg p-2"><div class="font-mono text-lg ${cel?.queued>0?'text-amber-600':'text-slate-700'}">${cel?.queued ?? 0}</div><div class="text-slate-400">queued</div></div>
+            <div class="bg-slate-50 rounded-lg p-2"><div class="font-mono text-lg ${cel?.active?.length>0?'text-emerald-600':'text-slate-700'}">${cel?.active?.length ?? 0}</div><div class="text-slate-400">active</div></div>
+          </div>
+          ${!cel?.available && !cel?.broker_up && html`<div class="text-xs text-slate-400">broker offline — enqueues fall back to in-process</div>`}
+          ${!cel?.available && cel?.broker_up && html`<div class="text-xs text-slate-400">broker up · no worker running (start: <span class="font-mono">celery -A app.celery_app.celery_app worker</span>)</div>`}
+          ${(cel?.active||[]).map(t => html`
+            <div class="flex items-center gap-2 text-[11px] mt-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 running"></span>
+              <span class="font-mono text-slate-600">${t.name}</span><span class="text-slate-400">${t.id}</span>
+            </div>`)}
+          ${syncMsg && html`<div class="text-[11px] text-emerald-600 mt-1.5">${syncMsg}</div>`}
+        </div>
+      </div>`;
+    }
+
+    // ---- App -----------------------------------------------------------------
+    // ---- Test workspace: toggle + mock Inbox/Calendar/Drive browser ----------
+    function TestPanel({ testMode, setTestMode }) {
+      const [status, setStatus] = useState(null);
+      const [tab, setTab] = useState('gmail');
+      const [items, setItems] = useState([]);
+      const [busy, setBusy] = useState(false);
+      const loadStatus = async () => { try { const r = await fetch('/api/v1/test/status'); setStatus(await r.json()); } catch(e){} };
+      const loadData = async (svc) => { try { const r = await fetch('/api/v1/test/data?service='+svc); const j = await r.json(); setItems(j.items||[]); } catch(e){ setItems([]); } };
+      useEffect(() => { if (testMode) { loadStatus(); loadData(tab); } }, [testMode, tab]);
+      const seed = async () => { setBusy(true); try { await fetch('/api/v1/test/seed', {method:'POST'}); } catch(e){} await loadStatus(); await loadData(tab); setBusy(false); };
+      const TABS = [['gmail','✉️ Inbox'],['gcal','📅 Cal'],['gdrive','📁 Drive']];
+      const total = status ? Object.values(status.counts||{}).reduce((a,b)=>a+b,0) : 0;
+      const fmt = (s) => s ? new Date(s).toLocaleDateString(undefined,{month:'short',day:'numeric'}) : '';
+      return html`
+      <div class="px-3 py-2 border-b border-slate-200">
+        <button onClick=${() => setTestMode(!testMode)}
+          class="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-sm font-medium ${testMode?'bg-amber-50 text-amber-700 border border-amber-200':'text-slate-600 hover:bg-white/70 border border-transparent'} transition">
+          <span>🧪 Test workspace</span>
+          <span class="relative w-9 h-5 rounded-full ${testMode?'bg-amber-500':'bg-slate-300'} transition">
+            <span class="absolute top-0.5 ${testMode?'left-4.5':'left-0.5'} w-4 h-4 rounded-full bg-white shadow transition-all" style=${{left: testMode?'18px':'2px'}}></span>
+          </span>
+        </button>
+        ${testMode && html`
+          <div class="mt-2">
+            <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1.5 px-0.5">
+              <span>${status?.seeded ? `${total} items seeded` : 'not seeded yet'}</span>
+              <button onClick=${seed} ?disabled=${busy}
+                class="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium disabled:opacity-50">
+                ${busy ? '…' : status?.seeded ? 'Reseed' : 'Seed'}</button>
+            </div>
+            <div class="flex gap-1 mb-1.5">
+              ${TABS.map(([k,l]) => html`<button onClick=${() => setTab(k)}
+                class="flex-1 text-[11px] py-1 rounded-md ${tab===k?'bg-white shadow-sm text-slate-700 font-medium':'text-slate-500 hover:bg-white/60'} transition">${l}</button>`)}
+            </div>
+            <div class="max-h-56 overflow-y-auto space-y-1 pr-0.5">
+              ${items.length===0 && html`<div class="text-[11px] text-slate-400 px-1 py-1">empty — hit Seed</div>`}
+              ${items.map(it => html`
+                <div class="px-2 py-1 rounded-md bg-white/70 border border-slate-100">
+                  ${tab==='gmail' ? html`<div class="text-[11px] font-medium text-slate-700 truncate">${it.subject}</div>
+                    <div class="text-[10px] text-slate-400 truncate">${it.sender} · ${fmt(it.ts)}</div>`
+                  : tab==='gcal' ? html`<div class="text-[11px] font-medium text-slate-700 truncate">${it.title}</div>
+                    <div class="text-[10px] text-slate-400 truncate">${fmt(it.ts)}${(it.attendees&&it.attendees.length)?' · '+it.attendees[0]:''}</div>`
+                  : html`<div class="text-[11px] font-medium text-slate-700 truncate">${it.name}</div>
+                    <div class="text-[10px] text-slate-400 truncate">${(it.mime_type||'').includes('pdf')?'PDF':(it.mime_type||'').includes('document')?'Doc':'file'} · ${fmt(it.ts)}</div>`}
+                </div>`)}
+            </div>
+          </div>`}
+      </div>`;
+    }
+
+    function App() {
+      const [threads, setThreads] = useState([]);
+      const [convId, setConvId] = useState(null);
+      const [messages, setMessages] = useState([]);
+      const [input, setInput] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [trace, setTrace] = useState(emptyTrace());
+      const [testMode, setTestMode] = useState(false);
+      const scrollRef = useRef(null);
+      const testQ = () => testMode ? '?test=true' : '';
+
+      const loadThreads = useCallback(async () => {
+        try { const r = await fetch('/api/v1/conversations' + (testMode ? '?test=true' : '')); const j = await r.json(); setThreads(j.threads || []); }
+        catch (e) {}
+      }, [testMode]);
+      useEffect(() => { loadThreads(); }, [loadThreads]);
+      useEffect(() => { scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight); }, [messages]);
+
+      function newChat() { setConvId(null); setMessages([]); setTrace(emptyTrace()); }
+      // Switching workspaces starts a fresh chat (threads reload via loadThreads' dep on testMode).
+      useEffect(() => { newChat(); }, [testMode]);
+
+      async function openThread(id) {
+        setConvId(id); setTrace(emptyTrace());
+        const r = await fetch(`/api/v1/conversations/${id}` + (testMode ? '?test=true' : '')); const j = await r.json();
+        const msgs = [];
+        for (const t of (j.turns||[])) {
+          msgs.push({role:'user', content:t.query});
+          msgs.push({role:'assistant', content:t.response, secs: t.latency_ms!=null ? (t.latency_ms/1000).toFixed(1) : null});
+        }
+        setMessages(msgs);
+      }
+
+      // Runs one turn over the WS. `payload` is the message sent on open — a normal
+      // query, or a Confirm/Discard of a pending action.
+      function runWS(payload, userEcho) {
+        if (busy) return;
+        setBusy(true);
+        // drop any Confirm/Discard buttons from earlier turns
+        setMessages(m => m.map(x => x.pending ? {...x, pending:null} : x).concat(userEcho ? [{ role:'user', content:userEcho }] : []));
+        setTrace(emptyTrace());
+
+        const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+        const ws = new WebSocket(`${proto}://${location.host}/api/v1/query/stream`);
+        let assistantOpen = false;
+        const ensureAssistant = () => { if (!assistantOpen) { assistantOpen = true; setMessages(m => [...m, { role:'assistant', content:'' }]); } };
+        const appendAssistant = (txt) => setMessages(m => { const c=[...m]; for (let i=c.length-1;i>=0;i--){ if(c[i].role==='assistant'){ c[i]={...c[i], content:c[i].content+txt}; break; } } return c; });
+
+        ws.onopen = () => ws.send(JSON.stringify(payload));
+        ws.onmessage = (ev) => {
+          const m = JSON.parse(ev.data);
+          if (m.type === 'started') setConvId(m.conversation_id);
+          else if (m.type === 'thinking') setTrace(t => ({...t, thinkingIntent: t.thinkingIntent + m.text}));
+          else if (m.type === 'intent') setTrace(t => ({...t, intent: m.data, phase:'Planning…'}));
+          else if (m.type === 'plan') setTrace(t => { const nodes={}; (m.data.nodes||[]).forEach(n=>nodes[n.id]={status:'pending'}); return {...t, plan:m.data, nodes, phase:'Executing agents…'}; });
+          else if (m.type === 'node_start') setTrace(t => ({...t, nodes:{...t.nodes, [m.node_id]:{...(t.nodes[m.node_id]||{}), status:'running'}}}));
+          else if (m.type === 'node_end') setTrace(t => ({...t, nodes:{...t.nodes, [m.node_id]:{status:m.status, ms:m.ms, summary:m.summary, error:m.error}}}));
+          else if (m.type === 'cache') setTrace(t => m.layer==='intent' ? {...t, cacheIntent:m.event} : {...t, cacheEmb:{hits:m.hits, misses:m.misses}});
+          else if (m.type === 'synthesis_start') { setTrace(t => ({...t, phase:'Synthesizing…'})); ensureAssistant(); }
+          else if (m.type === 'token') { if (m.kind === 'reasoning') setTrace(t => ({...t, synthReasoning:t.synthReasoning+m.text})); else { ensureAssistant(); appendAssistant(m.text); } }
+          else if (m.type === 'final') {
+            const secs = m.data.latency_ms != null ? (m.data.latency_ms/1000).toFixed(1) : null;
+            const pending = m.data.pending_action || null;
+            ensureAssistant();
+            // Confirm/Discard/re-surface turns don't stream tokens — fill from the final text.
+            setMessages(mm => { const c=[...mm]; for (let i=c.length-1;i>=0;i--){ if(c[i].role==='assistant'){ c[i]={...c[i], content: c[i].content || m.data.response || '', secs, pending}; break; } } return c; });
+            setTrace(t => ({...t, phase: secs ? `✓ done · ${secs}s` : '✓ done'})); setBusy(false); loadThreads(); ws.close();
+          }
+          else if (m.type === 'error') { ensureAssistant(); appendAssistant(`\n\n⚠️ ${m.message}`); setBusy(false); ws.close(); }
+        };
+        ws.onerror = () => { ensureAssistant(); appendAssistant('\n\n⚠️ connection error'); setBusy(false); };
+      }
+
+      function send() {
+        const q = input.trim(); if (!q || busy) return;
+        setInput('');
+        setMessages(m => [...m, { role:'user', content:q }]);
+        runWS({ query:q, conversation_id:convId, confirm:false, test:testMode });
+      }
+      const confirmPending = () => runWS({ confirm_pending:true, conversation_id:convId, query:'', test:testMode }, '✓ Confirm & send');
+      const discardPending = () => runWS({ cancel_pending:true, conversation_id:convId, query:'', test:testMode }, '✕ Discard');
+
+      const SAMPLES = ['are there any mails from oracle?', "What's on my calendar next week?", 'Cancel my Turkish Airlines flight', 'Prepare for my meeting with Acme Corp'];
+
+      return html`
+      <div class="flex h-screen">
+        <!-- sidebar -->
+        <aside class="w-64 flex-none glass border-r border-slate-200 flex flex-col">
+          <div class="p-4 border-b border-slate-200">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-500 flex items-center justify-center text-white text-sm font-bold shadow-sm">α</div>
+              <div>
+                <div class="font-bold text-slate-800 leading-tight brand-grad">AlphaLaw</div>
+                <div class="text-[11px] text-slate-400 leading-tight">Workspace Orchestrator</div>
+              </div>
+            </div>
+          </div>
+          <button onClick=${newChat} class="m-3 py-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-500 hover:opacity-90 text-white text-sm font-semibold shadow-sm transition">+ New chat</button>
+          <${TestPanel} testMode=${testMode} setTestMode=${setTestMode} />
+          <div class="px-4 pt-3 text-[11px] uppercase tracking-wider text-slate-400 mb-1 font-semibold">History</div>
+          <div class="flex-1 overflow-y-auto px-2 space-y-1 pb-3">
+            ${threads.length===0 && html`<div class="text-xs text-slate-400 px-2 py-1">No conversations yet.</div>`}
+            ${threads.map(t => html`
+              <button onClick=${() => openThread(t.thread_id)}
+                class="w-full text-left px-2.5 py-2 rounded-lg text-sm hover:bg-white/80 border ${convId===t.thread_id?'bg-emerald-50 border-emerald-200':'border-transparent'} transition">
+                <div class="truncate text-slate-700 font-medium">${t.title || 'Untitled'}</div>
+                <div class="text-[10px] text-slate-400">${t.turns} turn(s)</div>
+              </button>`)}
+          </div>
+        </aside>
+
+        <!-- chat -->
+        <main class="flex-1 flex flex-col min-w-0">
+          ${testMode && html`<div class="flex-none text-center text-[12px] py-1.5 bg-amber-50 text-amber-700 border-b border-amber-200 font-medium">🧪 Test workspace — seeded Gmail/Calendar/Drive · writes are simulated, no real Google</div>`}
+          <div ref=${scrollRef} class="flex-1 overflow-y-auto px-6 py-8 space-y-5">
+            ${messages.length===0 && html`
+              <div class="max-w-xl mx-auto mt-10 text-center">
+                <div class="inline-block px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-medium mb-4 border border-emerald-100">AI Workspace Orchestrator</div>
+                <div class="text-3xl font-bold text-slate-800 tracking-tight mb-2">Ask across <span class="brand-grad">Gmail · Calendar · Drive</span></div>
+                <div class="text-slate-500 mb-7">Natural-language queries, orchestrated and traced in real time.</div>
+                <div class="grid grid-cols-1 gap-2.5">
+                  ${SAMPLES.map(s => html`<button onClick=${() => setInput(s)} class="text-left text-sm px-4 py-3 rounded-xl bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 text-slate-600 shadow-sm transition">${s}</button>`)}
+                </div>
+              </div>`}
+            ${messages.map((m, i) => html`
+              <div class="flex flex-col ${m.role==='user'?'items-end':'items-start'}">
+                <div class="max-w-2xl px-4 py-2.5 rounded-2xl ${m.role==='user'?'bg-gradient-to-br from-emerald-600 to-teal-500 text-white shadow-sm rounded-br-md':'bg-white border border-slate-200 text-slate-800 shadow-sm rounded-bl-md'}">
+                  ${m.role==='assistant' ? html`<${Md} text=${m.content} />` : html`<div class="text-[15px]">${m.content}</div>`}
+                </div>
+                ${m.role==='assistant' && m.pending && html`
+                  <div class="mt-2 flex items-center gap-2">
+                    <button onClick=${confirmPending} ?disabled=${busy}
+                      class="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-500 hover:opacity-90 text-white text-xs font-semibold shadow-sm disabled:opacity-50 transition">
+                      ${m.pending.kind==='send_email' ? '✓ Confirm & send' : m.pending.kind==='followup' ? '✓ Yes, go ahead' : '✓ Confirm'}</button>
+                    <button onClick=${discardPending} ?disabled=${busy}
+                      class="px-3.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-rose-300 hover:text-rose-600 text-slate-500 text-xs font-medium shadow-sm disabled:opacity-50 transition">
+                      Discard</button>
+                    <span class="text-[11px] text-slate-400">${m.pending.label}</span>
+                  </div>`}
+                ${m.role==='assistant' && m.secs && html`<div class="text-[11px] text-slate-400 mt-1 ml-1 select-none">⏱ ${m.secs}s total</div>`}
+              </div>`)}
+          </div>
+          <div class="p-4 border-t border-slate-200 glass">
+            <div class="max-w-3xl mx-auto flex gap-2">
+              <input value=${input} onInput=${e => setInput(e.target.value)}
+                onKeyDown=${e => { if (e.key==='Enter') send(); }}
+                placeholder="Ask something across your workspace…" ?disabled=${busy}
+                class="flex-1 bg-white border border-slate-200 rounded-xl px-4 py-3 text-[15px] text-slate-700 outline-none focus:ring-2 focus:ring-emerald-400 focus:border-emerald-400 shadow-sm disabled:opacity-50" />
+              <button onClick=${send} ?disabled=${busy}
+                class="px-6 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:opacity-90 text-white text-sm font-semibold shadow-sm disabled:opacity-50 transition">
+                ${busy ? '…' : 'Send'}</button>
+            </div>
+          </div>
+        </main>
+
+        <!-- observability -->
+        <aside class="w-[380px] flex-none glass border-l border-slate-200 flex flex-col min-h-0">
+          <div class="flex-1 min-h-0 overflow-y-auto"><${TracePanel} trace=${trace} /></div>
+          <div class="flex-none max-h-[52%] overflow-y-auto"><${InfraPanel} /></div>
+        </aside>
+      </div>`;
+    }
+
+    createRoot(document.getElementById('root')).render(html`<${App} />`);
+  </script>
+</body>
+</html>

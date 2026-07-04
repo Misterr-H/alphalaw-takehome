@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Orchestrator · Scale Simulator</title>
+<style>
+  :root{
+    color-scheme: dark;
+    --bg:#0a0e14; --panel:#121822; --panel-2:#0e131b; --raised:#161f2b;
+    --border:#1e2836; --border-2:#273343;
+    --ink:#e6edf3; --ink-dim:#8b98a9; --ink-faint:#55606f;
+    --accent:#38bdf8; --accent-2:#a78bfa;
+    --good:#3fb950; --warn:#d6a129; --crit:#f85149;
+    --mono:"SF Mono",ui-monospace,"JetBrains Mono","Cascadia Code",Menlo,Consolas,monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --r:10px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:
+      radial-gradient(1200px 600px at 80% -10%, rgba(56,189,248,.06), transparent 60%),
+      radial-gradient(900px 500px at 0% 110%, rgba(167,139,250,.05), transparent 55%),
+      var(--bg);
+    color:var(--ink); font-family:var(--sans);
+    -webkit-font-smoothing:antialiased; line-height:1.45;
+    padding:22px; max-width:1320px; margin:0 auto;
+  }
+  h1,h2,h3{margin:0; text-wrap:balance}
+  .mono{font-family:var(--mono); font-variant-numeric:tabular-nums}
+  .eyebrow{font-family:var(--mono); font-size:11px; letter-spacing:.16em; text-transform:uppercase; color:var(--ink-faint)}
+
+  /* ---------- header ---------- */
+  header{display:flex; flex-wrap:wrap; gap:20px; align-items:flex-end; justify-content:space-between; margin-bottom:18px}
+  .title h1{font-size:22px; font-weight:640; letter-spacing:-.01em}
+  .title p{margin:.3em 0 0; color:var(--ink-dim); font-size:13px; max-width:52ch}
+  .title .accent{color:var(--accent)}
+
+  .dial{background:linear-gradient(180deg,var(--panel),var(--panel-2)); border:1px solid var(--border);
+        border-radius:var(--r); padding:14px 18px; min-width:340px; flex:1 1 340px; max-width:520px}
+  .dial-top{display:flex; justify-content:space-between; align-items:baseline; gap:12px}
+  .dial-top .lbl{font-family:var(--mono); font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-faint)}
+  .dial-read{display:flex; gap:18px; align-items:baseline}
+  .dial-read .big{font-family:var(--mono); font-size:26px; font-weight:600; letter-spacing:-.02em}
+  .dial-read .sub{font-family:var(--mono); font-size:12px; color:var(--ink-dim)}
+  .dial-read .sub b{color:var(--accent); font-weight:600}
+  input[type=range]{-webkit-appearance:none; appearance:none; width:100%; height:5px; margin-top:14px;
+    border-radius:99px; background:linear-gradient(90deg,var(--accent) 0 var(--fill,40%), #263243 var(--fill,40%) 100%); outline:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; width:18px; height:18px; border-radius:50%;
+    background:var(--ink); border:3px solid var(--accent); cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,.5)}
+  input[type=range]::-moz-range-thumb{width:15px; height:15px; border-radius:50%; background:var(--ink); border:3px solid var(--accent); cursor:pointer}
+
+  .tierbadge{margin-top:12px; display:flex; align-items:center; gap:10px; font-family:var(--mono); font-size:12px}
+  .tierbadge .dot{width:9px; height:9px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 4px rgba(56,189,248,.15)}
+  .tierbadge b{color:var(--ink)} .tierbadge span{color:var(--ink-dim)}
+
+  /* ---------- deck ---------- */
+  .deck{display:grid; grid-template-columns:1fr 1.35fr 1fr; gap:14px}
+  @media(max-width:1080px){ .deck{grid-template-columns:1fr} }
+  .panel{background:linear-gradient(180deg,var(--panel),var(--panel-2)); border:1px solid var(--border);
+          border-radius:var(--r); padding:14px}
+  .panel > .head{display:flex; justify-content:space-between; align-items:center; margin-bottom:12px}
+  .panel .head h3{font-size:12.5px; font-weight:600; letter-spacing:.02em; color:var(--ink)}
+  .panel .head .tag{font-family:var(--mono); font-size:10.5px; color:var(--ink-faint)}
+
+  /* topology rows */
+  .comp{display:grid; grid-template-columns:1fr auto; gap:3px 10px; padding:9px 0; border-bottom:1px solid var(--border); align-items:center}
+  .comp:last-child{border-bottom:none}
+  .comp.off{opacity:.35}
+  .comp .name{font-size:13px; font-weight:550}
+  .comp .val{font-family:var(--mono); font-size:12px; text-align:right; font-variant-numeric:tabular-nums}
+  .comp .prov{grid-column:1/2; font-family:var(--mono); font-size:10.5px; color:var(--ink-faint)}
+  .comp .barwrap{grid-column:1/3; height:5px; border-radius:99px; background:#20293580; overflow:hidden; margin-top:4px}
+  .comp .bar{height:100%; width:0; border-radius:99px; transition:width .5s cubic-bezier(.4,0,.2,1), background .3s}
+  .badge-new{font-family:var(--mono); font-size:9.5px; letter-spacing:.1em; color:var(--bg); background:var(--accent);
+             padding:1px 5px; border-radius:5px; margin-left:7px; vertical-align:middle}
+
+  /* flow canvas */
+  .flowwrap{position:relative}
+  canvas{display:block; width:100%; height:auto; border-radius:8px; background:
+      linear-gradient(180deg,#0b1017,#0a0e14); border:1px solid var(--border)}
+  .flow-legend{display:flex; gap:14px; flex-wrap:wrap; margin-top:10px; font-family:var(--mono); font-size:11px; color:var(--ink-dim)}
+  .flow-legend i{width:9px; height:9px; border-radius:50%; display:inline-block; margin-right:5px; vertical-align:middle}
+  .banner{position:absolute; left:10px; right:10px; bottom:10px; background:rgba(248,81,73,.14);
+    border:1px solid rgba(248,81,73,.5); color:#ffb4ae; font-family:var(--mono); font-size:11.5px;
+    padding:7px 10px; border-radius:8px; display:none}
+  .banner.show{display:block}
+
+  /* KPI tiles */
+  .kpis{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+  .kpi{background:var(--panel-2); border:1px solid var(--border); border-radius:9px; padding:11px 12px; position:relative; overflow:hidden}
+  .kpi .k-lbl{font-family:var(--mono); font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-faint)}
+  .kpi .k-val{font-family:var(--mono); font-size:22px; font-weight:600; letter-spacing:-.02em; margin-top:3px; display:flex; align-items:baseline; gap:4px}
+  .kpi .k-val .u{font-size:12px; color:var(--ink-dim); font-weight:500}
+  .kpi .k-tgt{font-family:var(--mono); font-size:10px; color:var(--ink-faint); margin-top:5px}
+  .kpi .k-meter{height:4px; border-radius:99px; background:#20293580; margin-top:8px; overflow:hidden}
+  .kpi .k-meter i{display:block; height:100%; width:0; border-radius:99px; transition:width .5s, background .3s}
+  .kpi .pill{position:absolute; top:11px; right:11px; font-family:var(--mono); font-size:9.5px; letter-spacing:.05em;
+             padding:2px 6px; border-radius:6px; text-transform:uppercase}
+  .pill.good{color:var(--good); background:rgba(63,185,80,.13)}
+  .pill.warn{color:var(--warn); background:rgba(214,161,41,.14)}
+  .pill.crit{color:var(--crit); background:rgba(248,81,73,.14)}
+
+  /* controls + log row */
+  .lower{display:grid; grid-template-columns:1fr 1.35fr; gap:14px; margin-top:14px}
+  @media(max-width:1080px){ .lower{grid-template-columns:1fr} }
+  .controls{display:flex; flex-direction:column; gap:12px}
+  .switch{display:flex; align-items:center; justify-content:space-between; gap:12px}
+  .switch .txt b{font-size:13px} .switch .txt p{margin:2px 0 0; font-size:11.5px; color:var(--ink-dim); font-family:var(--mono)}
+  .toggle{--on:var(--good); position:relative; width:42px; height:23px; border-radius:99px; background:#2a3441; border:none; cursor:pointer; flex:none; transition:background .2s}
+  .toggle[aria-checked=true]{background:var(--on)}
+  .toggle::after{content:""; position:absolute; top:2.5px; left:2.5px; width:18px; height:18px; border-radius:50%; background:#e6edf3; transition:left .2s}
+  .toggle[aria-checked=true]::after{left:21.5px}
+  .btnrow{display:flex; gap:8px; flex-wrap:wrap}
+  .fbtn{font-family:var(--mono); font-size:11.5px; color:var(--ink-dim); background:var(--raised); border:1px solid var(--border-2);
+        padding:8px 11px; border-radius:8px; cursor:pointer; transition:.15s}
+  .fbtn:hover{color:var(--ink); border-color:var(--accent)}
+  .fbtn[aria-pressed=true]{color:#ffb4ae; border-color:var(--crit); background:rgba(248,81,73,.12)}
+  .fbtn:focus-visible, .toggle:focus-visible, input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+
+  .log{height:220px; overflow-y:auto; font-family:var(--mono); font-size:11.5px; display:flex; flex-direction:column; gap:7px; padding-right:4px}
+  .log .ln{display:grid; grid-template-columns:auto 1fr; gap:9px; align-items:start; padding-bottom:7px; border-bottom:1px solid var(--border)}
+  .log .ln .t{color:var(--ink-faint)}
+  .log .ln.tier .m{color:var(--accent)} .log .ln.crit .m{color:#ffb4ae} .log .ln.info .m{color:var(--ink-dim)} .log .ln.ok .m{color:var(--good)}
+  .log::-webkit-scrollbar{width:8px} .log::-webkit-scrollbar-thumb{background:#26313f; border-radius:8px}
+
+  footer{margin-top:16px; border-top:1px solid var(--border); padding-top:12px}
+  footer summary{cursor:pointer; font-family:var(--mono); font-size:11.5px; color:var(--ink-dim); letter-spacing:.04em}
+  footer summary:hover{color:var(--ink)}
+  footer .assume{margin-top:10px; display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:8px 20px;
+                 font-family:var(--mono); font-size:11px; color:var(--ink-dim)}
+  footer .assume div b{color:var(--ink); font-weight:600}
+  footer .note{margin-top:10px; font-size:11.5px; color:var(--ink-faint); max-width:80ch}
+  @media(prefers-reduced-motion:reduce){ *{transition:none !important} }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title">
+    <div class="eyebrow">AlphaLaw Orchestrator · capacity model</div>
+    <h1>Scaling to <span class="accent">1M users</span>, made operable</h1>
+    <p>Drag the load. The architecture re-tiers itself, the flow shows cache hits vs. Google/LLM
+       fan-out, and the KPIs track the brief's SLOs. Every tier change logs <em>why</em>. Frontend
+       model only — no backend is touched.</p>
+  </div>
+
+  <div class="dial">
+    <div class="dial-top">
+      <span class="lbl">Connected users</span>
+      <div class="dial-read">
+        <span class="big mono" id="usersOut">10k</span>
+        <span class="sub mono">peak <b id="rpsOut">11</b> req/s</span>
+      </div>
+    </div>
+    <input id="load" type="range" min="3" max="6" step="0.01" value="4" aria-label="connected users (log scale)" />
+    <div class="tierbadge">
+      <span class="dot" id="tierDot"></span>
+      <span><b id="tierName">Tier 0 · Single node</b> &nbsp;·&nbsp; <span id="tierProv">1 API · Postgres · in-process sync</span></span>
+    </div>
+  </div>
+</header>
+
+<div class="deck">
+  <!-- TOPOLOGY -->
+  <section class="panel">
+    <div class="head"><h3>Architecture</h3><span class="tag" id="topoTag">auto-scaling</span></div>
+    <div id="topo"></div>
+  </section>
+
+  <!-- FLOW -->
+  <section class="panel flowwrap">
+    <div class="head"><h3>Request flow</h3><span class="tag">sampled traffic</span></div>
+    <canvas id="flow" width="560" height="300" aria-label="animated request flow diagram"></canvas>
+    <div class="flow-legend">
+      <span><i style="background:#3fb950"></i>read · cache hit</span>
+      <span><i style="background:#d6a129"></i>read · miss → pgvector</span>
+      <span><i style="background:#38bdf8"></i>write → Google (live)</span>
+      <span><i style="background:#a78bfa"></i>Celery sync (background)</span>
+      <span><i style="background:#f85149"></i>failed / degraded</span>
+    </div>
+    <div class="banner" id="banner"></div>
+  </section>
+
+  <!-- KPIs -->
+  <section class="panel">
+    <div class="head"><h3>Service-level objectives</h3><span class="tag">live</span></div>
+    <div class="kpis">
+      <div class="kpi" id="kpi-p99">
+        <div class="k-lbl">P99 latency</div>
+        <div class="k-val"><span class="v">0</span><span class="u">ms</span></div>
+        <span class="pill"></span>
+        <div class="k-tgt">target &lt; 2000 ms</div>
+        <div class="k-meter"><i></i></div>
+      </div>
+      <div class="kpi" id="kpi-cache">
+        <div class="k-lbl">Cache hit rate</div>
+        <div class="k-val"><span class="v">0</span><span class="u">%</span></div>
+        <span class="pill"></span>
+        <div class="k-tgt">target &gt; 80 %</div>
+        <div class="k-meter"><i></i></div>
+      </div>
+      <div class="kpi" id="kpi-err">
+        <div class="k-lbl">Google API errors</div>
+        <div class="k-val"><span class="v">0</span><span class="u">%</span></div>
+        <span class="pill"></span>
+        <div class="k-tgt">target &lt; 0.1 %</div>
+        <div class="k-meter"><i></i></div>
+      </div>
+      <div class="kpi" id="kpi-fresh">
+        <div class="k-lbl">Index freshness</div>
+        <div class="k-val"><span class="v">0</span><span class="u">min</span></div>
+        <span class="pill"></span>
+        <div class="k-tgt">target &lt; 15 min</div>
+        <div class="k-meter"><i></i></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="lower">
+  <!-- CONTROLS -->
+  <section class="panel controls">
+    <div class="head"><h3>Operate</h3><span class="tag">fault injection</span></div>
+    <div class="switch">
+      <div class="txt"><b>Auto-scale</b><p>adopt the minimum tier that holds SLOs</p></div>
+      <button class="toggle" id="autoscale" role="switch" aria-checked="true" aria-label="auto-scale"></button>
+    </div>
+    <div>
+      <div class="eyebrow" style="margin-bottom:8px">Inject a fault</div>
+      <div class="btnrow">
+        <button class="fbtn" id="f-redis" aria-pressed="false">Redis outage</button>
+        <button class="fbtn" id="f-gcal" aria-pressed="false">Calendar API down</button>
+        <button class="fbtn" id="f-gmail" aria-pressed="false">Gmail API down</button>
+      </div>
+      <p class="mono" style="font-size:11px; color:var(--ink-faint); margin:10px 0 0">
+        A downed service exercises the real DAG executor: the failed node is recorded,
+        survivors still answer — partial results, never a hard failure.</p>
+    </div>
+  </section>
+
+  <!-- TRIGGER LOG -->
+  <section class="panel">
+    <div class="head"><h3>Scaling decisions</h3><span class="tag">why each tier engaged</span></div>
+    <div class="log" id="log" aria-live="polite"></div>
+  </section>
+</div>
+
+<footer>
+  <details>
+    <summary>Model assumptions — this is a defensible estimate, not a benchmark</summary>
+    <div class="assume">
+      <div><b>4</b> queries / user / peak hour</div>
+      <div><b>~120</b> req/s per API server</div>
+      <div><b>82–88 %</b> cache hit once Redis is warm</div>
+      <div><b>30 %</b> of queries run async (Celery)</div>
+      <div><b>ivfflat→HNSW</b> at the shard tier</div>
+      <div><b>M/M/1</b> queueing tail for P99</div>
+    </div>
+    <div class="eyebrow" style="margin:14px 0 8px">Google quota — how the units are derived</div>
+    <div class="assume">
+      <div>reads are <b>Google-free</b> (served from pgvector)</div>
+      <div><b>~8 %</b> of queries are writes (send/create/share)</div>
+      <div><b>~3.5</b> Google units / write</div>
+      <div><b>0.09</b> units to delta-sync one user / 15-min cycle</div>
+      <div>⟹ units ≈ <b>0.37 × req/s</b> &nbsp;(0.08·3.5 + 0.09)</div>
+      <div><b>250</b> units/s per <b>GCP project</b>; ×N projects/regions</div>
+      <div>freshness ≈ <b>½ × 15-min</b> sync interval (~8 min)</div>
+    </div>
+    <p class="note"><b>Google units.</b> Only writes + background sync hit Google, so quota tracks activity,
+      not read volume: at 111 req/s (100k users) that's ~9 writes/s×3.5 ≈ 31 + ~10 sync ≈ <b>41 units/s</b>
+      (16% of one project's budget). The sync coefficient falls out of a cancellation — 1 req/s ≈ 900 users
+      and each is synced every 900 s, so there's ~1 sync/s per req/s, giving <b>sync units/s ≈ 0.09 × req/s</b>
+      where 0.09 is the Google cost of one user's delta-pull (optimistic — low churn + batched reads; heavier
+      churn makes quota bite sooner). The <b>250 units/s is the per-PROJECT ceiling</b>, not the per-user
+      rate limit — the per-user limit scales for free with users; the shared project budget doesn't.
+      Multi-region raises it because each region is its <em>own</em> GCP project (3 → 750). Real units are
+      method-weighted (a send ≫ a get); the flat 3.5 is a legibility simplification.
+      <br><br><b>Freshness.</b> Set by the 15-min sync <em>interval</em>, not the worker count — an item is
+      0–15 min stale, so ~8 min typical. Adding Celery workers <em>caps</em> the lag at the interval (keeps
+      the queue from backing up); it doesn't make data fresher. Lag only climbs when workers saturate
+      (celU&gt;0.7) or Tier-0 in-process sync falls behind. Latency uses a queueing tail
+      (P99 ≈ base + k·u/(1−u)). Trigger points map 1:1 to <span class="mono">DESIGN.md</span>.</p>
+  </details>
+</footer>
+
+<script>
+(() => {
+  "use strict";
+  const $ = s => document.querySelector(s);
+  const fmtUsers = n => n>=1e6 ? (n/1e6).toFixed(n>=1e7?0:1)+"M" : n>=1e3 ? Math.round(n/1e3)+"k" : ""+Math.round(n);
+  const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
+
+  // ---- tiers: provisioning + the trigger reason for entering each ----
+  const TIERS = [
+    { name:"Tier 0 · Single node",   prov:"1 API · Postgres · in-process sync",
+      api:1,  redis:false, celery:0,  shards:1,  region:1, index:"ivfflat",
+      why:"" },
+    { name:"Tier 1 · Cache + queue", prov:"4 API · Redis · 8 Celery · read replica",
+      api:4,  redis:true,  celery:8,  shards:1,  region:1, index:"ivfflat", replica:true,
+      why:"RPS crossed the single-node limit (~40). Added Redis (query-embedding + intent cache) so repeat queries skip the OpenAI embed + Groq classify, a read replica for pgvector, and Celery to move the 2-5s orchestrations off the request thread." },
+    { name:"Tier 2 · Sharded + HNSW",prov:"16 API · 8 shards · HNSW · 24 Celery",
+      api:16, redis:true,  celery:24, shards:8,  region:1, index:"hnsw",
+      why:"pgvector search became the bottleneck (~200 RPS). Sharded by user_id (8 shards) and swapped ivfflat→HNSW for better recall/latency at depth." },
+    { name:"Tier 3 · Multi-region",  prov:"48 API · 16 shards · US/EU/APAC",
+      api:48, redis:true,  celery:48, shards:16, region:3, index:"hnsw",
+      why:"Single-region tail latency and per-project Google quota forced geo-distribution. Route to nearest region; tokens + caches replicated per region, sync fans out regionally." },
+  ];
+  const CAP_API = 120, PG_IVF = 180, PG_HNSW = 500, QUOTA = 250;
+
+  const state = { users:1e4, autoscale:true, tier:0, faults:{redis:false,gcal:false,gmail:false}, m:{} };
+
+  function pickTier(rps){
+    if(!state.autoscale) return 0;
+    const limits = [40, 200, 600, Infinity];
+    for(let i=0;i<limits.length;i++) if(rps<=limits[i]) return i;
+    return 3;
+  }
+
+  function compute(){
+    const rps = state.users * 4 / 3600;
+    const tier = pickTier(rps);
+    const T = TIERS[tier];
+    const redisUp = T.redis && !state.faults.redis;
+
+    const anyServiceDown = state.faults.gcal || state.faults.gmail;
+
+    // Redis caches query-embeddings + intent classifications (NOT the pgvector result), so a
+    // hit skips the OpenAI embed + Groq classify — but every read still hits pgvector.
+    const hit = redisUp ? (tier>=2 ? 0.88 : 0.82) : 0;
+    const writeRps = rps * 0.08;             // ~8% of traffic are writes (draft/send/create)
+    const asyncRps = rps * 0.30;             // heavy 2-5s orchestrations offloaded to Celery
+
+    const apiCap = T.api * CAP_API;
+    const pgCap  = T.shards * (T.index==="hnsw" ? PG_HNSW : PG_IVF) * (T.replica ? 2 : 1);
+    const celCap = T.celery * 12 || 18;      // 12 tasks/s per worker; tier0 = in-process only
+    const quota  = QUOTA * T.region;
+    // Google is touched ONLY by background sync + live writes — reads serve from pgvector,
+    // which Celery keeps fresh. So quota consumption tracks activity, not cache-miss volume.
+    const units  = writeRps * 3.5 + rps * 0.09;   // ≈0.37·rps → ~89% of a 1-region quota at the top of Tier 2
+
+    const apiU = apiCap ? rps/apiCap : 9;
+    const pgU  = rps/pgCap;                   // ALL reads hit pgvector (the cache doesn't shield it)
+    const celU = asyncRps/celCap;
+    const uMax = clamp(Math.max(apiU,pgU,celU), 0, 0.999);
+
+    // P99 = base + queueing tail. The base carries an uncached-query penalty: a Redis miss
+    // re-embeds (OpenAI) and re-classifies (Groq) before the search — the cache is
+    // load-bearing for latency + LLM cost, which is what a Redis outage actually hits.
+    const base = 350 + (1-hit)*700;
+    let p99 = base + 420*(uMax/(1-uMax));
+    if(uMax>=0.999) p99 = 9000;
+
+    // Google API error %: quota overflow, plus failed writes/sync when a Google API is down.
+    let err = units>quota ? (units-quota)/units*100 : 0;
+    if(anyServiceDown) err += 4;              // writes to the downed service fail
+    if(Math.max(apiU,pgU)>1) err += (Math.max(apiU,pgU)-1)*20;
+    err = clamp(err,0,80);
+
+    // Index freshness lag ≈ half the 15-min sync interval (~8 min) while sync keeps up —
+    // it's set by the INTERVAL, not the worker count: more Celery workers cap the lag at the
+    // interval, they don't shrink it below. It only grows when workers saturate (celU>0.7 backs
+    // up the queue) or, at Tier 0, in-process sync falls behind request handling under load.
+    let fresh = T.celery ? 8 + Math.max(0,celU-0.7)*60 : 8 + Math.max(0,(rps-20))*0.6;
+    if(anyServiceDown) fresh += 30;           // that service's sync can't run → data goes stale
+    fresh = clamp(fresh,3,120);
+
+    state.tier = tier;
+    state.m = { rps, tier, hit, apiU, pgU, celU, uMax, p99, err, fresh, quota, units,
+                apiCap, pgCap, T, redisUp, anyServiceDown };
+    return state.m;
+  }
+
+  // ---------- rendering ----------
+  const barColor = u => u>1 ? "var(--crit)" : u>0.8 ? "var(--warn)" : "var(--accent)";
+  const status = (v, good, warn, lowerIsBetter=true) => {
+    const g = lowerIsBetter ? v<=good : v>=good;
+    const w = lowerIsBetter ? v<=warn : v>=warn;
+    return g ? "good" : w ? "warn" : "crit";
+  };
+
+  let lastTier = -1, lastFaults = "";
+  function render(){
+    const m = compute();
+    // header
+    $("#usersOut").textContent = fmtUsers(state.users);
+    $("#rpsOut").textContent = m.rps<10 ? m.rps.toFixed(1) : Math.round(m.rps);
+    const pct = (Math.log10(state.users)-3)/3*100;
+    $("#load").style.setProperty("--fill", pct.toFixed(1)+"%");
+    $("#tierName").textContent = m.T.name;
+    $("#tierProv").textContent = m.T.prov;
+    $("#topoTag").textContent = state.autoscale ? "auto-scaling" : "pinned · Tier 0";
+    const dot = $("#tierDot");
+    dot.style.background = m.uMax>1||!state.autoscale&&m.rps>40 ? "var(--crit)" : m.uMax>0.8 ? "var(--warn)" : "var(--accent)";
+
+    renderTopo(m);
+    renderKPIs(m);
+    renderBanner(m);
+
+    // ---- decision log ----
+    if(m.tier!==lastTier){
+      if(lastTier!==-1 && m.tier>lastTier) logLine("tier", `Scaled up → ${m.T.name}`, m.T.why);
+      else if(lastTier!==-1 && m.tier<lastTier) logLine("info", `Scaled down → ${m.T.name}`, "Load dropped; released capacity to keep utilization efficient.");
+      lastTier = m.tier;
+    }
+    if(!state.autoscale && m.rps>40 && m.uMax>=0.999){
+      // only log once per pin-saturation edge
+      if(lastFaults!=="pinned"){ logLine("crit","Saturated — auto-scale is OFF","Single node past capacity: queue backing up, P99 blowing the 2s SLO, Google quota exceeded. This is the counterfactual the tiers prevent."); lastFaults="pinned"; }
+    } else if(lastFaults==="pinned") lastFaults="";
+  }
+
+  function renderTopo(m){
+    const T = m.T;
+    const rows = [
+      { name:"API servers", prov:`${T.api} × ${CAP_API} req/s`, u:m.apiU, val:`${Math.round(m.apiU*100)}%`, on:true, isNew:false },
+      { name:"Redis cache", prov: m.redisUp?`hit ${Math.round(m.hit*100)}% · 1h TTL`:(T.redis?"OUTAGE":"absent"), u: m.redisUp?0.4:0, val:m.redisUp?`${Math.round(m.hit*100)}%`:(T.redis?"down":"—"), on:m.redisUp, isNew: T.redis },
+      { name:"Postgres · pgvector", prov:`${T.shards} shard${T.shards>1?"s":""} · ${T.index}`, u:m.pgU, val:`${Math.round(m.pgU*100)}%`, on:true, isNew:false },
+      { name:"Celery workers", prov: T.celery?`${T.celery} workers · async`:"in-process (blocking)", u:m.celU, val: T.celery?`${Math.round(m.celU*100)}%`:"n/a", on:T.celery>0, isNew:T.celery>0 },
+      { name:"Google API quota", prov:`sync+writes · ${Math.round(m.units)} / ${m.quota} units·s⁻¹`, u:m.units/m.quota, val:`${Math.round(m.units/m.quota*100)}%`, on:true, isNew:false },
+      { name:"Regions", prov: T.region>1?"US · EU · APAC · geo-routed":"single region", u:0, val:`${T.region}×`, on:true, isNew:T.region>1 },
+    ];
+    $("#topo").innerHTML = rows.map(r=>{
+      const u = clamp(r.u,0,1.2);
+      return `<div class="comp ${r.on?"":"off"}">
+        <div class="name">${r.name}${r.isNew?'<span class="badge-new">NEW</span>':""}</div>
+        <div class="val" style="color:${r.u>1?'var(--crit)':r.u>0.8?'var(--warn)':'var(--ink)'}">${r.val}</div>
+        <div class="prov">${r.prov}</div>
+        <div class="barwrap"><div class="bar" style="width:${Math.min(u*100,100)}%; background:${barColor(r.u)}"></div></div>
+      </div>`;
+    }).join("");
+  }
+
+  function setKPI(id, val, unit, meterPct, cls, decimals=0){
+    const el = $(id);
+    el.querySelector(".v").textContent = decimals? val.toFixed(decimals) : Math.round(val);
+    const pill = el.querySelector(".pill");
+    pill.className = "pill "+cls; pill.textContent = cls==="good"?"ok":cls==="warn"?"warn":"breach";
+    const meter = el.querySelector(".k-meter i");
+    meter.style.width = clamp(meterPct,2,100)+"%";
+    meter.style.background = cls==="good"?"var(--good)":cls==="warn"?"var(--warn)":"var(--crit)";
+  }
+  function renderKPIs(m){
+    setKPI("#kpi-p99", m.p99, "ms", m.p99/3000*100, status(m.p99,2000,3000), m.p99<1000?0:0);
+    const cacheCls = m.hit>=0.8?"good":m.hit>=0.6?"warn":"crit";
+    setKPI("#kpi-cache", m.hit*100, "%", m.hit*100, cacheCls);
+    setKPI("#kpi-err", m.err, "%", m.err/1*100, status(m.err,0.1,1), m.err<10?2:0);
+    setKPI("#kpi-fresh", m.fresh, "min", m.fresh/30*100, status(m.fresh,15,30));
+  }
+
+  function renderBanner(m){
+    const b = $("#banner");
+    let msg = "";
+    if(state.faults.redis) msg = "⚠ REDIS OUTAGE — cache hit 0%. Every query now re-embeds on OpenAI and re-classifies on Groq before hitting pgvector; P99 climbs and LLM/embedding spend spikes. The cache is load-bearing for latency + cost, not a nicety. (Reads still serve from pgvector — Google is untouched.)";
+    else if(state.faults.gcal || state.faults.gmail){
+      const down = [state.faults.gcal&&"Calendar", state.faults.gmail&&"Gmail"].filter(Boolean).join(" + ");
+      const up = ["Gmail","Calendar","Drive"].filter(s=>!(state.faults.gcal&&s==="Calendar")&&!(state.faults.gmail&&s==="Gmail")).join(" + ");
+      msg = `⚠ ${down} API down — DAG executor records the failed node and returns partial results from ${up}. No hard failure.`;
+    }
+    b.textContent = msg; b.classList.toggle("show", !!msg);
+  }
+
+  let logSeq = 0;
+  function logLine(cls, head, detail){
+    logSeq++;
+    const log = $("#log");
+    const el = document.createElement("div");
+    el.className = "ln "+cls;
+    el.innerHTML = `<span class="t">#${String(logSeq).padStart(2,"0")}</span><span class="m"><b>${head}</b>${detail?`<br><span style="color:var(--ink-dim)">${detail}</span>`:""}</span>`;
+    log.prepend(el);
+    while(log.children.length>40) log.removeChild(log.lastChild);
+  }
+
+  // ---------- flow canvas ----------
+  // Architecture (correct): a read is served from Redis, falling through to pgvector on a
+  // miss — Google is NOT on the read path. Celery runs in the background (pull Google → embed
+  // → refresh pgvector) so reads stay fresh without touching Google live. Only *writes*
+  // (draft/send/create) call Google on the request path. The LLM is a side-call the API makes
+  // for intent + synthesis. Every request dot fans out from the API and RETURNS to it — the
+  // API is where the response is assembled.
+  const cv = $("#flow"), cx = cv.getContext("2d");
+  let W=560, H=300, dpr=1, nodes={}, dots=[], bg=[], acc=0, bgAcc=0;
+  function layout(){
+    dpr = Math.min(window.devicePixelRatio||1, 2);
+    W = cv.clientWidth; H = Math.round(W*0.60);
+    cv.width = W*dpr; cv.height = H*dpr; cv.style.height = H+"px";
+    cx.setTransform(dpr,0,0,dpr,0,0);
+    nodes = {
+      user:  {x:W*0.055, y:H*0.42, label:"users"},
+      lb:    {x:W*0.185, y:H*0.42, label:"LB"},
+      api:   {x:W*0.340, y:H*0.42, label:"API"},
+      llm:   {x:W*0.340, y:H*0.13, label:"LLM"},
+      cache: {x:W*0.530, y:H*0.42, label:"Redis"},
+      db:    {x:W*0.720, y:H*0.42, label:"pgvector"},
+      google:{x:W*0.910, y:H*0.24, label:"Google"},
+      celery:{x:W*0.620, y:H*0.86, label:"Celery"},
+    };
+  }
+  function spawn(m){
+    let fate;
+    if(Math.random() < 0.08){                                    // ~8% of traffic are writes
+      fate = m.anyServiceDown ? "fail" : "write";                // live Google write
+    } else if(!state.faults.redis && Math.random() < m.hit){
+      fate = "hit";                                              // served from Redis
+    } else {
+      fate = "miss";                                             // fall through to pgvector
+    }
+    dots.push({ p:0, fate, y0:(Math.random()-0.5)*7 });
+  }
+  const COL = { hit:"#3fb950", miss:"#d6a129", write:"#38bdf8", fail:"#f85149", sync:"#a78bfa" };
+  function pathFor(fate, cacheOn){
+    const n=nodes;
+    if(fate==="hit")                  return [n.user,n.lb,n.api,n.cache,n.api];       // Redis → back
+    if(fate==="write"||fate==="fail") return [n.user,n.lb,n.api,n.google,n.api];      // live Google → back
+    // read miss: through Redis to pgvector when a cache exists; straight to pgvector at Tier 0.
+    return cacheOn ? [n.user,n.lb,n.api,n.cache,n.db,n.api]
+                   : [n.user,n.lb,n.api,n.db,n.api];
+  }
+  function bgPath(){ const n=nodes; return [n.google,n.celery,n.db]; }               // pull → embed → refresh
+  function roundRect(x,y,w,h,r){cx.beginPath();cx.moveTo(x+r,y);cx.arcTo(x+w,y,x+w,y+h,r);cx.arcTo(x+w,y+h,x,y+h,r);cx.arcTo(x,y+h,x,y,r);cx.arcTo(x,y,x+w,y,r);cx.closePath();}
+  function segPoint(path,p){
+    const seg=p*(path.length-1), i=Math.min(Math.floor(seg),path.length-2), t=seg-i, a=path[i], b=path[i+1];
+    return {x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t};
+  }
+  function dot(x,y,color,r){ cx.beginPath(); cx.arc(x,y,r,0,7); cx.fillStyle=color; cx.shadowColor=color; cx.shadowBlur=7; cx.fill(); cx.shadowBlur=0; }
+  function draw(){
+    cx.clearRect(0,0,W,H);
+    const n=nodes, syncDown = state.m.anyServiceDown;
+    // Provision state — the diagram tracks the tier: no Redis / in-process sync at Tier 0.
+    const cacheProv = state.m.T.redis, cacheOn = state.m.redisUp, celeryProv = state.m.T.celery > 0;
+    const mono="11px "+getComputedStyle(document.body).getPropertyValue("--mono");
+    const line=(a,b,color,dash)=>{cx.save();cx.strokeStyle=color;cx.lineWidth=1.4;cx.setLineDash(dash||[]);cx.beginPath();cx.moveTo(a.x,a.y);cx.lineTo(b.x,b.y);cx.stroke();cx.restore();};
+    // structural edges — request path
+    line(n.user,n.lb,"#1b2532"); line(n.lb,n.api,"#1b2532");
+    if(cacheProv){ line(n.api,n.cache,"#1b2532"); line(n.cache,n.db,"#1b2532"); }
+    else { line(n.api,n.db,"#1b2532"); }            // Tier 0: reads go straight to pgvector
+    line(n.api,n.llm,"#26313f",[3,3]);              // LLM side-call (intent + synthesis)
+    line(n.api,n.google,"#1b2532");                 // live write path
+    // background sync lane (Google → Celery/in-process → pgvector) — runs at every tier
+    line(n.google,n.celery, syncDown?"#5a2731":"#2b2440",[4,4]);
+    line(n.celery,n.db,     syncDown?"#5a2731":"#2b2440",[4,4]);
+    // nodes
+    for(const k in n){ const nd=n[k];
+      let label = nd.label, style = "on";
+      if(k==="cache")       style = !cacheProv ? "dim" : state.faults.redis ? "down" : "on";
+      else if(k==="celery") style = !celeryProv ? "dim" : syncDown ? "down" : "on";
+      else if(k==="google") style = syncDown ? "down" : "on";
+      if(k==="cache"  && !cacheProv)  label = "no cache";      // not provisioned at Tier 0
+      if(k==="celery" && !celeryProv) label = "in-proc";       // sync runs in-process at Tier 0
+      const down = style==="down", dim = style==="dim";
+      cx.globalAlpha = dim ? 0.45 : 1;
+      cx.fillStyle = down ? "rgba(248,81,73,.16)" : "#141d29";
+      cx.strokeStyle = down ? "#f85149" : (k==="celery"||k==="llm" ? "#3a3358" : "#2a3644"); cx.lineWidth=1.2;
+      cx.font=mono; const w=Math.max(50, cx.measureText(label).width+22), h=25;
+      roundRect(nd.x-w/2, nd.y-h/2, w, h, 7); cx.fill(); cx.stroke();
+      cx.fillStyle = down ? "#ffb4ae" : "#9fb0c3";
+      cx.textAlign="center"; cx.textBaseline="middle"; cx.fillText(label, nd.x, nd.y);
+      cx.globalAlpha = 1;
+    }
+    cx.fillStyle="#4a5666"; cx.font="10px "+getComputedStyle(document.body).getPropertyValue("--mono");
+    cx.textAlign="left"; cx.fillText((celeryProv?"Celery":"In-process")+" background sync: pull Google → embed → refresh pgvector", n.user.x-6, H*0.965);
+    // background sync dots, then request dots
+    for(const d of bg){   const q=segPoint(bgPath(),d.p);              dot(q.x,q.y+d.y0, syncDown?"#f85149":COL.sync, 2.6); }
+    for(const d of dots){ const q=segPoint(pathFor(d.fate,cacheOn),d.p); dot(q.x,q.y+d.y0, COL[d.fate], 3); }
+  }
+
+  let raf, prev=0;
+  function tick(ts){
+    const dt = Math.min((ts-prev)/1000||0, 0.05); prev=ts;
+    const m = state.m;
+    // spawn rate scaled to a visible band (sampled)
+    const rate = clamp(Math.log10(m.rps+1)*7, 1.5, 34); // dots/sec on screen
+    acc += rate*dt;   while(acc>=1){ spawn(m); acc-=1; }
+    bgAcc += 2.2*dt;  while(bgAcc>=1){ bg.push({p:0, y0:(Math.random()-0.5)*6}); bgAcc-=1; } // steady 15-min sync
+    for(const d of dots) d.p += 0.55*dt;
+    for(const d of bg)   d.p += 0.32*dt;
+    dots = dots.filter(d=>d.p<1);  bg = bg.filter(d=>d.p<1);
+    if(dots.length>140) dots.splice(0, dots.length-140);
+    draw();
+    raf = requestAnimationFrame(tick);
+  }
+
+  // ---------- wiring ----------
+  $("#load").addEventListener("input", e=>{
+    state.users = Math.round(Math.pow(10, parseFloat(e.target.value)));
+    render();
+  });
+  $("#autoscale").addEventListener("click", e=>{
+    state.autoscale = !state.autoscale;
+    e.currentTarget.setAttribute("aria-checked", String(state.autoscale));
+    if(!state.autoscale) logLine("info","Auto-scale disabled","Pinned to Tier 0 — drag the load up to see the single-node counterfactual.");
+    else logLine("ok","Auto-scale enabled","Tiers re-engage to hold the SLOs.");
+    render();
+  });
+  function faultBtn(id, key, label){
+    $(id).addEventListener("click", e=>{
+      state.faults[key] = !state.faults[key];
+      e.currentTarget.setAttribute("aria-pressed", String(state.faults[key]));
+      if(state.faults[key]){
+        if(key==="redis") logLine("crit","Injected: Redis outage","Cache hit → 0%. Every query re-embeds + re-classifies before pgvector — watch P99 climb. Reads still serve; Google is untouched.");
+        else logLine("crit",`Injected: ${label} API down`,"DAG executor degrades to partial results from the surviving services — the property the orchestrator was built around.");
+      } else logLine("ok",`Recovered: ${label}`, "Service restored.");
+      render();
+    });
+  }
+  faultBtn("#f-redis","redis","Redis"); faultBtn("#f-gcal","gcal","Calendar"); faultBtn("#f-gmail","gmail","Gmail");
+
+  window.addEventListener("resize", ()=>{ layout(); });
+  layout(); render();
+  logLine("info","Baseline · 10k users","Tier 0 holds: one API node, in-process sync, no cache needed at this load.");
+  prev = performance.now(); raf = requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
