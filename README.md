@@ -118,6 +118,11 @@ uvicorn app.main:app --port 8010 --reload
 | GET    | `/api/v1/test/status`    | test-workspace per-service counts                          |
 | GET    | `/api/v1/test/data`      | browse seeded test items (`?service=gmail\|gcal\|gdrive`)   |
 
+**API reference:** import [`docs/AlphaLaw.postman_collection.json`](docs/AlphaLaw.postman_collection.json)
+into Postman — every endpoint with example bodies, the propose→confirm write flow (it auto-chains
+`conversation_id`), and test-mode variants. FastAPI also serves the live OpenAPI spec at
+`/openapi.json` and interactive Swagger UI at `/docs`.
+
 ## Web UI (chat + live observability)
 
 Open <http://localhost:8010/> for a single-file React app (no build step — CDN modules):

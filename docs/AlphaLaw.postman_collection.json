@@ -1,0 +1,333 @@
+{
+  "info": {
+    "_postman_id": "a1f0c3d2-7e64-4b2a-9c31-alphalaw000001",
+    "name": "AlphaLaw Workspace Orchestrator",
+    "description": "Agentic Google Workspace orchestrator — natural-language queries across Gmail / Calendar / Drive.\n\n## Quick start\n1. Run the app: `uvicorn app.main:app --port 8010`.\n2. Set the collection variable `baseUrl` (default `http://localhost:8010`).\n3. **No Google account needed:** `POST /api/v1/test/seed`, then call `/api/v1/query` with `?test=true`.\n4. **Real account:** open `GET /auth/google` in a browser, approve, then `POST /sync/trigger`.\n\n## Conventions\n- `email` (query param, optional) selects which connected account; omitted → most recent real account.\n- `test=true` runs against the seeded test workspace and simulates writes there.\n- Writes are proposed dry-runs. To execute: send `confirm_pending: true` with the `conversation_id` from the proposing turn (the **Confirm pending action** request). `cancel_pending: true` discards it.\n- The query requests auto-save `conversation_id` into a collection variable so the confirm/discard requests chain automatically.\n\nInteractive OpenAPI is also served at `{{baseUrl}}/docs` (Swagger UI) and `{{baseUrl}}/openapi.json`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8010", "type": "string" },
+    { "key": "email", "value": "", "type": "string" },
+    { "key": "conversation_id", "value": "", "type": "string" },
+    { "key": "thread_id", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/health", "host": ["{{baseUrl}}"], "path": ["health"] },
+            "description": "Liveness probe. Returns `{\"status\": \"ok\"}`."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Auth (OAuth)",
+      "item": [
+        {
+          "name": "Begin Google OAuth",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/auth/google", "host": ["{{baseUrl}}"], "path": ["auth", "google"] },
+            "description": "Redirects to Google's consent screen. **Open this in a browser**, not Postman — the callback (`/auth/google/callback`) is browser-driven, stores encrypted tokens, and kicks off the first sync. Grants read scopes for all three services plus write scopes (gmail.compose/send, calendar, drive.file)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Sync",
+      "item": [
+        {
+          "name": "Trigger sync",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sync/trigger?email={{email}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["sync", "trigger"],
+              "query": [{ "key": "email", "value": "{{email}}", "description": "optional — defaults to most recent connected account" }]
+            },
+            "description": "Enqueue a background sync (Gmail/Calendar/Drive → embeddings → pgvector) on the Celery queue. Falls back to an in-process task if no broker/worker is running."
+          },
+          "response": []
+        },
+        {
+          "name": "Sync status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/sync/status?email={{email}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["sync", "status"],
+              "query": [{ "key": "email", "value": "{{email}}", "description": "optional" }]
+            },
+            "description": "Last-synced timestamp + item count per service."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Orchestrator",
+      "item": [
+        {
+          "name": "Query — single service",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try { var j = pm.response.json(); if (j.conversation_id) pm.collectionVariables.set('conversation_id', j.conversation_id); } catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"query\": \"What's on my calendar next week?\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/query?email={{email}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "query"],
+              "query": [{ "key": "email", "value": "{{email}}", "description": "optional" }]
+            },
+            "description": "Natural-language query. Returns the synthesized answer + `actions_taken`, the classified `intent`, per-node `results`, `needs_confirmation`, `pending_action`, and `latency_ms`. Saves the returned `conversation_id` for follow-ups."
+          },
+          "response": []
+        },
+        {
+          "name": "Query — multi service (proposes a write)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try { var j = pm.response.json(); if (j.conversation_id) pm.collectionVariables.set('conversation_id', j.conversation_id); } catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"query\": \"Cancel my Turkish Airlines flight\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/query?email={{email}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "query"],
+              "query": [{ "key": "email", "value": "{{email}}", "description": "optional" }]
+            },
+            "description": "Multi-service orchestration (Gmail + Calendar) that finds the booking + event and **proposes a cancellation email** — `needs_confirmation: true` with a `pending_action`. Execute it via the **Confirm pending action** request."
+          },
+          "response": []
+        },
+        {
+          "name": "Query — test workspace (no Google account)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try { var j = pm.response.json(); if (j.conversation_id) pm.collectionVariables.set('conversation_id', j.conversation_id); } catch (e) {}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"query\": \"Prepare for tomorrow's meeting with Acme Corp\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/query?test=true",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "query"],
+              "query": [{ "key": "test", "value": "true", "description": "run against the seeded test workspace; writes are simulated there" }]
+            },
+            "description": "Runs against the seeded test workspace (call **Seed test workspace** first). Reproduces all 10 sample queries without a real Google account."
+          },
+          "response": []
+        },
+        {
+          "name": "Confirm pending action",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"query\": \"\",\n  \"conversation_id\": \"{{conversation_id}}\",\n  \"confirm_pending\": true\n}", "options": { "raw": { "language": "json" } } },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/query?test=true",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "query"],
+              "query": [{ "key": "test", "value": "true", "description": "must match the mode of the proposing turn" }]
+            },
+            "description": "Executes the write proposed by the previous turn (uses the saved `conversation_id`). In test mode the write is simulated into the test tables; on a real account it calls Google (requires the write scopes). Drop `?test=true` for a real account."
+          },
+          "response": []
+        },
+        {
+          "name": "Discard pending action",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"query\": \"\",\n  \"conversation_id\": \"{{conversation_id}}\",\n  \"cancel_pending\": true\n}", "options": { "raw": { "language": "json" } } },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/query?test=true",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "query"],
+              "query": [{ "key": "test", "value": "true" }]
+            },
+            "description": "Drops the pending proposed action without executing it."
+          },
+          "response": []
+        },
+        {
+          "name": "Query — follow-up (conversation context)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"query\": \"That email about the proposal\",\n  \"conversation_id\": \"{{conversation_id}}\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/query?test=true",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "query"],
+              "query": [{ "key": "test", "value": "true" }]
+            },
+            "description": "Threads a follow-up in the same conversation. Passing the `conversation_id` lets anaphora like \"that email\" resolve against the prior turns (last 5)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Conversations",
+      "item": [
+        {
+          "name": "List conversation threads",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/conversations?email={{email}}&test=false",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "conversations"],
+              "query": [
+                { "key": "email", "value": "{{email}}", "description": "optional" },
+                { "key": "test", "value": "false", "description": "true → test workspace threads" }
+              ]
+            },
+            "description": "Recent conversation threads (id, title, turn count, last activity)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get conversation turns",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/conversations/{{thread_id}}?email={{email}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "conversations", "{{thread_id}}"],
+              "query": [{ "key": "email", "value": "{{email}}", "description": "optional" }]
+            },
+            "description": "All turns of one thread (query, response, intent, latency). Set the `thread_id` collection variable first."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Test workspace",
+      "item": [
+        {
+          "name": "Seed test workspace",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/v1/test/seed", "host": ["{{baseUrl}}"], "path": ["api", "v1", "test", "seed"] },
+            "description": "Wipe + (re)seed a relative-dated Gmail/Calendar/Drive scenario under a dedicated test user. Needs `OPENAI_API_KEY` (to embed). Every reseed yields a pristine workspace."
+          },
+          "response": []
+        },
+        {
+          "name": "Test workspace status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/v1/test/status", "host": ["{{baseUrl}}"], "path": ["api", "v1", "test", "status"] },
+            "description": "Per-service item counts in the test workspace (0 ⇒ seed first)."
+          },
+          "response": []
+        },
+        {
+          "name": "Browse test data",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/test/data?service=gmail",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "test", "data"],
+              "query": [{ "key": "service", "value": "gmail", "description": "gmail | gcal | gdrive" }]
+            },
+            "description": "List the seeded items for one service (backs the UI's mock Inbox/Calendar/Drive browser)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Observability",
+      "item": [
+        {
+          "name": "Infra snapshot (Redis + Celery)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/v1/observability", "host": ["{{baseUrl}}"], "path": ["api", "v1", "observability"] },
+            "description": "Live Redis cache (stored keys, TTLs, lifetime hit/miss counters) + Celery queue state (workers, queued, active tasks). Polled by the UI."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Dev helpers",
+      "item": [
+        {
+          "name": "Semantic search (raw)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/search?service=gmail&q=turkish airlines booking&limit=5&email={{email}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["search"],
+              "query": [
+                { "key": "service", "value": "gmail", "description": "gmail | gcal | gdrive" },
+                { "key": "q", "value": "turkish airlines booking", "description": "natural-language query" },
+                { "key": "limit", "value": "5" },
+                { "key": "email", "value": "{{email}}", "description": "optional" }
+              ]
+            },
+            "description": "Bypasses orchestration to hit the hybrid pgvector search directly — handy for eyeballing retrieval quality/latency."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
